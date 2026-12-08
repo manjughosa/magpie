@@ -202,3 +202,162 @@ func gjsonPath(p string) string {
 	}
 	return p
 }
+
+// TestReadClaudeInstalledSkipsMagpieLibraryAndReadsScope verifies that
+// ReadClaudeInstalled skips magpie-library entries and malformed keys, reads
+// version preferring user-scope records, marks projectOnly when no user scope
+// exists, and returns nil on corrupt installed_plugins.json.
+func TestReadClaudeInstalledSkipsMagpieLibraryAndReadsScope(t *testing.T) {
+	d := claudePluginsSandbox(t)
+	write(t, filepath.Join(d, "plugins", "installed_plugins.json"), `{
+  "version": 2,
+  "plugins": {
+    "fmt@acme": [{"scope": "user", "version": "1.2.3"}],
+    "both@acme": [{"scope": "project", "version": "0.9.0"}, {"scope": "user", "version": "2.0.0"}],
+    "proj@acme": [{"scope": "project", "version": "0.5.0"}],
+    "bundle@magpie-library": [{"scope": "user", "version": "1.0.0"}],
+    "noat": [{"scope": "user", "version": "1.0.0"}],
+    "@market": [{"scope": "user", "version": "1.0.0"}],
+    "name@": [{"scope": "user", "version": "1.0.0"}]
+  }
+}`)
+	write(t, filepath.Join(d, "settings.json"), `{"enabledPlugins":{"fmt@acme":true,"both@acme":false}}`)
+
+	got := ReadClaudeInstalled()
+	if len(got) != 3 {
+		t.Fatalf("got %d entries, want 3: %+v", len(got), got)
+	}
+	want := []ClaudePluginView{
+		{ID: "both@acme", On: false, Version: "2.0.0", ProjectOnly: false},
+		{ID: "fmt@acme", On: true, Version: "1.2.3", ProjectOnly: false},
+		{ID: "proj@acme", On: false, Version: "0.5.0", ProjectOnly: true},
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("entry[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	write(t, filepath.Join(d, "plugins", "installed_plugins.json"), `{"version":2,"plugins":{`)
+	if bad := ReadClaudeInstalled(); bad != nil {
+		t.Errorf("corrupt installed_plugins.json returned %+v, want nil", bad)
+	}
+}
+
+// TestSetClaudePluginEnabledPlugins checks enabling/disabling user-scoped
+// Claude Code plugins in settings.json, preserving comments and unrelated keys,
+// creating backups, rejecting invalid/project-only/corrupt inputs, and
+// refreshing native-overlap exclusions.
+func TestSetClaudePluginEnabledPlugins(t *testing.T) {
+	d := claudePluginsSandbox(t)
+	instPath := filepath.Join(d, "plugins", "installed_plugins.json")
+	validInst := `{
+  "version": 2,
+  "plugins": {
+    "fmt@acme": [{"scope": "user", "version": "1.0.0"}],
+    "proj@acme": [{"scope": "project", "version": "0.5.0"}],
+    "bundle@magpie-library": [{"scope": "user", "version": "1.0.0"}]
+  }
+}`
+	write(t, instPath, validInst)
+	setPath := filepath.Join(d, "settings.json")
+
+	// Missing settings.json: created cleanly on enable, then toggled off with backup.
+	res := ok(t)(SetClaudePlugin("fmt@acme", true))
+	if len(res.Changed) == 0 || res.Changed[0] != "claude" {
+		t.Errorf("unexpected changed list: %+v", res.Changed)
+	}
+	if v := settingsOf(t, read(t, setPath)).Get(gjsonPath("enabledPlugins.fmt@acme")).String(); v != "true" {
+		t.Fatalf("enabledPlugins.fmt@acme = %q, want true", v)
+	}
+	res = ok(t)(SetClaudePlugin("fmt@acme", false))
+	if v := settingsOf(t, read(t, setPath)).Get(gjsonPath("enabledPlugins.fmt@acme")).String(); v != "false" {
+		t.Fatalf("enabledPlugins.fmt@acme = %q, want false", v)
+	}
+	if res.Backup == "" {
+		t.Errorf("expected backup path when modifying existing settings.json")
+	}
+	if _, err := os.Stat(filepath.Join(res.Backup, "claude", "settings.json")); err != nil {
+		t.Errorf("backup settings.json missing: %v", err)
+	}
+
+	// Preserve comments, unrelated keys, and other enabled plugins.
+	mine := "{\n  // mine\n  \"model\": \"sonnet\",\n  \"enabledPlugins\": {\"other@market\": true}\n}\n"
+	write(t, setPath, mine)
+	ok(t)(SetClaudePlugin("fmt@acme", true))
+	got := read(t, setPath)
+	if !strings.Contains(got, "// mine") {
+		t.Errorf("settings.json comment lost:\n%s", got)
+	}
+	parsed := settingsOf(t, got)
+	if parsed.Get("model").String() != "sonnet" ||
+		parsed.Get(gjsonPath("enabledPlugins.other@market")).String() != "true" ||
+		parsed.Get(gjsonPath("enabledPlugins.fmt@acme")).String() != "true" {
+		t.Errorf("unexpected settings.json content:\n%s", got)
+	}
+
+	// Reject invalid IDs, magpie-library, uninstalled, project-only; leave settings.json untouched.
+	before := got
+	for _, badID := range []string{"nope", "@acme", "fmt@", "bundle@magpie-library", "ghost@acme", "proj@acme"} {
+		if _, err := SetClaudePlugin(badID, true); err == nil {
+			t.Errorf("SetClaudePlugin(%q) succeeded, want error", badID)
+		}
+		if after := read(t, setPath); after != before {
+			t.Fatalf("SetClaudePlugin(%q) modified settings.json:\n%s", badID, after)
+		}
+	}
+
+	// Corrupt installed_plugins.json must reject and not touch settings.json.
+	write(t, instPath, `{"plugins": {`)
+	if _, err := SetClaudePlugin("fmt@acme", false); err == nil {
+		t.Errorf("corrupt installed_plugins.json succeeded, want error")
+	}
+	if after := read(t, setPath); after != before {
+		t.Fatalf("corrupt installed_plugins.json modified settings.json:\n%s", after)
+	}
+	write(t, instPath, validInst)
+
+	// Corrupt settings.json must never be overwritten.
+	broken := `{"model": "sonnet", "enabledPlugins": {`
+	write(t, setPath, broken)
+	if _, err := SetClaudePlugin("fmt@acme", true); err == nil {
+		t.Errorf("corrupt settings.json succeeded, want error")
+	}
+	if after := read(t, setPath); after != broken {
+		t.Fatalf("corrupt settings.json overwritten:\n%s", after)
+	}
+
+	// Native overlap resync when a matching library plugin exists.
+	h := sandbox(t)
+	pluginAgents(t, h)
+	src := filepath.Join(t.TempDir(), "acme")
+	writePlugin(t, src)
+	ok(t)(InstallPlugins(src, nil, []string{"claude", "codex"}))
+	write(t, filepath.Join(h, ".claude", "plugins", "installed_plugins.json"),
+		`{"version":2,"plugins":{"acme-kit@acme":[{"scope":"user","version":"1.0.0"}]}}`)
+
+	ok(t)(SetClaudePlugin("acme-kit@acme", true))
+	v := View0(t)
+	if len(v.Plugins) != 1 || v.Plugins[0].ClaudeNative != "acme-kit@acme" {
+		t.Fatalf("expected ClaudeNative=acme-kit@acme, got %+v", v.Plugins)
+	}
+	claudeSet := read(t, filepath.Join(h, ".claude", "settings.json"))
+	if strings.Contains(claudeSet, "echo done") {
+		t.Errorf("claude still has loose hooks while native enabled:\n%s", claudeSet)
+	}
+	gone(t, filepath.Join(h, ".claude", "skills", "tdd"))
+	if codexHooks := read(t, filepath.Join(h, ".codex", "hooks.json")); !strings.Contains(codexHooks, "echo done") {
+		t.Errorf("codex lost hooks:\n%s", codexHooks)
+	}
+
+	ok(t)(SetClaudePlugin("acme-kit@acme", false))
+	v = View0(t)
+	if len(v.Plugins) != 1 || v.Plugins[0].ClaudeNative != "" {
+		t.Fatalf("expected ClaudeNative cleared, got %+v", v.Plugins)
+	}
+	claudeSet = read(t, filepath.Join(h, ".claude", "settings.json"))
+	if !strings.Contains(claudeSet, "echo done") {
+		t.Errorf("claude did not regain loose hooks when native disabled:\n%s", claudeSet)
+	}
+	there(t, filepath.Join(h, ".claude", "skills", "tdd"))
+}

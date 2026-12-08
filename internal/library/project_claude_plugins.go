@@ -24,16 +24,19 @@ import (
 //
 //	<project>/.claude/settings.local.json   {"enabledPlugins": {"p@m": true}}
 
-// ClaudePluginView is a plugin Claude Code has installed, as the project
-// card lists it: whether the user's own settings have it on.
+// ClaudePluginView is a plugin Claude Code has installed, as the Claude
+// plugins tab and project cards list it: whether the user's own settings
+// have it on, its version, and whether it is installed only for projects.
 type ClaudePluginView struct {
-	ID string `json:"id"`
-	On bool   `json:"on"`
+	ID          string `json:"id"`
+	On          bool   `json:"on"`
+	Version     string `json:"version,omitempty"`
+	ProjectOnly bool   `json:"projectOnly,omitempty"`
 }
 
 // ReadClaudeInstalled lists the plugins Claude Code's own record
-// (plugins/installed_plugins.json) has installed, with whether
-// settings.json turns each on.
+// (plugins/installed_plugins.json) has installed, skipping the library's
+// own magpie-library marketplace, with whether settings.json turns each on.
 func ReadClaudeInstalled() []ClaudePluginView {
 	raw, err := readClaudeJSON(claudeInstalled())
 	if err != nil {
@@ -41,11 +44,41 @@ func ReadClaudeInstalled() []ClaudePluginView {
 	}
 	set, _ := readClaudeJSON(claudeSettings())
 	var out []ClaudePluginView
-	gjson.GetBytes(raw, "plugins").ForEach(func(k, _ gjson.Result) bool {
+	gjson.GetBytes(raw, "plugins").ForEach(func(k, v gjson.Result) bool {
 		id := k.String()
-		if strings.Contains(id, "@") {
-			out = append(out, ClaudePluginView{ID: id, On: gjson.GetBytes(set, "enabledPlugins."+gjson.Escape(id)).Type == gjson.True})
+		name, market, ok := strings.Cut(id, "@")
+		if !ok || name == "" || market == "" || market == nativeMarket {
+			return true
 		}
+		var version string
+		var projectOnly bool
+		if recs := v.Array(); len(recs) > 0 {
+			hasUser := false
+			var fallbackVer string
+			for _, rec := range recs {
+				scope := rec.Get("scope").String()
+				ver := rec.Get("version").String()
+				if ver != "" && fallbackVer == "" {
+					fallbackVer = ver
+				}
+				if scope == "" || scope == "user" {
+					hasUser = true
+					if ver != "" && version == "" {
+						version = ver
+					}
+				}
+			}
+			if version == "" {
+				version = fallbackVer
+			}
+			projectOnly = !hasUser
+		}
+		out = append(out, ClaudePluginView{
+			ID:          id,
+			On:          gjson.GetBytes(set, "enabledPlugins."+gjson.Escape(id)).Type == gjson.True,
+			Version:     version,
+			ProjectOnly: projectOnly,
+		})
 		return true
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

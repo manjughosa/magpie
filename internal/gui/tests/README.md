@@ -3483,3 +3483,16 @@ assets to see it fail, and `ARTIFACT_DIR` keeps screenshots.
 ```sh
 node --test internal/gui/tests/routing-card-rows.test.cjs
 ```
+
+`library-claude-installed.test.cjs` checks that the Library's Claude
+plugins tab lists Claude Code's user-scoped installed plugins
+(`claudeInstalled`) even when the library has no plugin bundles or
+projects, omits `projectOnly` entries, renders versions and component
+summaries from `/api/library/native`, toggles `enabledPlugins` through
+`POST /api/library/plugins/claude-on`, and filters rows with the tab's
+search input. In all five languages at 980px and 380px on Chromium and
+WebKit; the API is faked.
+
+```sh
+node --test internal/gui/tests/library-claude-installed.test.cjs
+```

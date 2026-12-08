@@ -3,6 +3,7 @@ package library
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"maps"
 	"os"
@@ -229,4 +230,75 @@ func putClaudePlugins(cp *ClaudePlugins, kept *backups) error {
 		return err
 	}
 	return edit.WriteAtomic(p, out)
+}
+
+// SetClaudePlugin turns a plugin Claude Code has installed for the user
+// scope on or off in Claude Code's settings.json, preserving other
+// settings and comments with a backup, and refuses unreadable files.
+func SetClaudePlugin(id string, on bool) (*Result, error) {
+	name, market, ok := strings.Cut(id, "@")
+	if !ok || name == "" || market == "" {
+		return nil, fmt.Errorf("%q isn't a plugin id: it looks like name@marketplace", id)
+	}
+	if market == nativeMarket {
+		return nil, fmt.Errorf("%s is managed by the library", id)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	inst, err := readClaudeJSON(claudeInstalled())
+	if err != nil {
+		return nil, fmt.Errorf("installed_plugins.json: %w", err)
+	}
+	entry := gjson.GetBytes(inst, "plugins."+gjson.Escape(id))
+	if inst == nil || !entry.Exists() {
+		return nil, fmt.Errorf("Claude Code has no plugin %s", id)
+	}
+	if recs := entry.Array(); len(recs) > 0 {
+		hasUser := false
+		for _, rec := range recs {
+			scope := rec.Get("scope").String()
+			if scope == "" || scope == "user" {
+				hasUser = true
+				break
+			}
+		}
+		if !hasUser {
+			return nil, fmt.Errorf("%s is installed per project, not for the user", id)
+		}
+	}
+	p := claudeSettings()
+	if _, err := readClaudeJSON(p); err != nil {
+		return nil, fmt.Errorf("settings.json: %w", err)
+	}
+	raw, err := edit.Read(p)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	out, err := edit.PatchJSON(raw, []edit.KV{{Path: "enabledPlugins." + gjson.Escape(id), Value: on}}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("settings.json: %w", err)
+	}
+	kept := newBackups()
+	if err := kept.keep("claude", p); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return nil, err
+	}
+	if err := edit.WriteAtomic(p, out); err != nil {
+		return nil, err
+	}
+	if l, err := load(); err == nil && len(l.Plugins) > 0 {
+		l.kept = kept
+		res := l.sync()
+		res.changed("claude")
+		if err := l.save(); err != nil {
+			return res, err
+		}
+		return res, nil
+	}
+	if kept.dir != "" {
+		pruneBackups()
+	}
+	return &Result{Changed: []string{"claude"}, Backup: kept.dir}, nil
 }

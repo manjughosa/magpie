@@ -1300,6 +1300,8 @@ func libraryRoutes(mux *http.ServeMux, w Windows) {
 			res, err = library.PluginAgents(in.Name, in.Agents)
 		case "plugins/on":
 			res, err = library.PluginOn(in.Name, in.On)
+		case "plugins/claude-on":
+			res, err = library.SetClaudePlugin(in.Name, in.On)
 		case "plugins/update":
 			res, err = library.UpdatePlugin(in.Name)
 			if res != nil {

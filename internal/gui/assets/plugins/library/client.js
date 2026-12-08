@@ -8357,39 +8357,87 @@ magpie.plugin("library", (ctx) => {
     p.extensions?.length ? t("Pi extensions: {names}", { names: p.extensions.join(", ") }) : "",
   ].filter(Boolean).join(" · ");
 
+  function claudeInstalledList() {
+    if (agentless() || isHidden({ id: "claude" })) return [];
+    return (lib.claudeInstalled || []).filter((c) => !c.projectOnly);
+  }
+  function claudeInstalledRow(c) {
+    const row = el("div", "row lib-row lib-claude-row" + (c.on ? "" : " off"));
+    row.dataset.id = c.id;
+    const who = el("div", "who");
+    const nm = el("div", "name mono", c.id);
+    if (c.version) nm.append(tag("v" + c.version.replace(/^v/i, "")));
+    who.append(nm);
+    const parts = claudeNativeParts(c.id);
+    if (parts) who.append(el("div", "sub lib-claude-parts", parts));
+    row.append(glyph(GLYPH.folder), who, toggle(!!c.on, t("Turn {name} on or off in Claude Code", { name: c.id }), async (v) => {
+      const ok = await change("plugins/claude-on", { name: c.id, on: v },
+        v ? t("{name} is on in Claude Code: Claude Code loads it when it next starts", { name: c.id })
+          : t("{name} is off in Claude Code: Claude Code stops loading it when it next starts", { name: c.id }));
+      if (ok && nativeView) loadNative();
+    }));
+    return row;
+  }
+  function claudeInstalledSection(installed) {
+    const box = el("section", "lib-claude-installed");
+    const rh = el("div", "row-head lib-claude-installed-head");
+    rh.append(el("span", "label", t("Installed in Claude Code")), el("span", "grow"));
+    box.append(rh, intro(t("Plugins Claude Code installed itself. Switches change ~/.claude/settings.json; Claude Code picks them up when it next starts.")));
+    const list = el("div", "list lib-list lib-claude-list");
+    list.append(...installed.map(claudeInstalledRow));
+    box.append(list);
+    return box;
+  }
+
   function renderPlugins(body) {
     body.append(intro(t("A Claude Code plugin is skills, MCP servers, hooks and subagents in one package. Install it once: Claude Code, Claude Desktop and Codex get it as a plugin, other agents its parts, and you turn it on, off or remove it as a whole. Its parts also show under their own tabs.")));
     body.append(pluginFind());
     const all = shownAgents();
     const plugins = lib.plugins || [];
+    const installed = claudeInstalledList();
     if (!plugins.length) {
-      body.append(empty(t("No Claude plugins in the library yet"), t("Install one from a folder, a git address or a marketplace.json.")));
-      body.append(discover("claude"));
+      if (installed.length) body.append(claudeInstalledSection(installed));
+      else body.append(empty(t("No Claude plugins in the library yet"), t("Install one from a folder, a git address or a marketplace.json.")));
       // Claude Code's own plugins can still be turned on for a project
       if (!agentless() && lib.projects.length && (lib.claudeInstalled || []).length) renderProjects(body, "plugins");
+      body.append(discover("claude"));
+      filterPlugins(body);
       return;
     }
     const list = el("div", "list lib-list lib-plugins");
     list.append(...[...plugins].sort((a, b) => a.name.localeCompare(b.name)).map((p) => pluginRow(p, all)));
     const head = pluginsHead(plugins);
     if (head) body.append(head);
-    body.append(list, discover("claude"));
-    filterPlugins(body);
+    body.append(list);
+    if (installed.length) body.append(claudeInstalledSection(installed));
     if (!agentless()) renderProjects(body, "plugins");
+    body.append(discover("claude"));
+    filterPlugins(body);
   }
   // The market's search narrows the installed plugins too: a row shows
   // when its name, version, description or parts have every word typed.
   function filterPlugins(body) {
-    const list = body.querySelector(".lib-plugins");
-    if (!list) return;
     const words = market.claude.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    let shown = 0;
-    for (const row of list.querySelectorAll(":scope > .lib-plugin")) {
-      const text = (row.querySelector(".who")?.textContent || "").toLowerCase();
-      row.hidden = !words.every((w) => text.includes(w));
-      if (!row.hidden) shown++;
+    const list = body.querySelector(".lib-plugins");
+    if (list) {
+      let shown = 0;
+      for (const row of list.querySelectorAll(":scope > .lib-plugin")) {
+        const text = (row.querySelector(".who")?.textContent || "").toLowerCase();
+        row.hidden = !words.every((w) => text.includes(w));
+        if (!row.hidden) shown++;
+      }
+      list.hidden = !shown;
     }
-    list.hidden = !shown;
+    const inst = body.querySelector(".lib-claude-installed");
+    if (inst) {
+      let shown = 0;
+      for (const row of inst.querySelectorAll(".lib-claude-row")) {
+        const text = (row.querySelector(".who")?.textContent || "").toLowerCase();
+        row.hidden = !words.every((w) => text.includes(w));
+        if (!row.hidden) shown++;
+      }
+      inst.hidden = !shown;
+    }
   }
 
   function pluginFind() {
