@@ -1322,7 +1322,7 @@ magpie.plugin("sessions", (ctx) => {
     let l = laneOf.get(list);
     if (!l) {
       const resume = list.some((s) => s.resume);
-      l = { resume, term: resume && !!data.terminal, carry: list.some((s) => s.carry?.length) };
+      l = { resume, term: resume && !!data.terminal, carry: list.some((s) => s.carry?.length), talk: list.some((s) => s.transcript) };
       laneOf.set(list, l);
     }
     return l;
@@ -1377,10 +1377,13 @@ magpie.plugin("sessions", (ctx) => {
     if (zcodeDraft(s)) r.title = s.cwd;
     const hit = hitOf(s);
     if (hit) who.append(hitLine(hit, s.transcript ? s : null));
+    const actions = el("div", "sm-session-actions");
     // what it spent, as the Usage page's list shows it
-    r.append(who, ...sessSpent(s));
-    r.append(speedCell(s));
+    actions.append(...sessSpent(s), speedCell(s));
+    r.append(who, actions);
     const lane = lanes();
+    if (s.transcript) actions.append(talkButton(s, "sm-talk"));
+    else if (lane.talk) actions.append(slot("button", "text sm-talk", t("Show conversation")));
     if (s.resume) {
       const res = el("button", "sess-resume", t("Resume"));
       res.type = "button";
@@ -1397,7 +1400,7 @@ magpie.plugin("sessions", (ctx) => {
         clearTimeout(res.copiedT);
         res.copiedT = setTimeout(() => { res.textContent = t("Resume"); res.classList.remove("done"); }, 1400);
       };
-      r.append(res);
+      actions.append(res);
       if (lane.term) {
         const term = el("button", "copy sess-term");
         term.type = "button";
@@ -1407,20 +1410,20 @@ magpie.plugin("sessions", (ctx) => {
           e.stopPropagation();
           api("sessions/terminal", { agent: s.agent, id: s.id }).then(() => status(t("Opening in session terminal"), "ok"), (err) => status(err.message, "err"));
         };
-        r.append(term);
+        actions.append(term);
       }
     } else if (lane.resume) {
       const res = slot("button", "sm-slot-resume", t("Resume"));
       res.dataset.wide = t("Resume");
       res.dataset.wide2 = t("Copied");
-      r.append(res);
-      if (lane.term) r.append(slot("span", "copy sm-slot-icon"));
+      actions.append(res);
+      if (lane.term) actions.append(slot("span", "copy sm-slot-icon"));
     }
-    if (s.carry?.length) r.append(carryPick(s));
+    if (s.carry?.length) actions.append(carryPick(s));
     else if (lane.carry) {
       const b = slot("button", "sess-pick sm-slot-carry");
       b.append(el("span", "", t("Continue in")), svg(CHEV, 11, 1.6));
-      r.append(b);
+      actions.append(b);
     }
     // every session of an agent magpie deletes from has a delete; one it
     // can't delete says why on it (ysm119 on Discord: some Cursor rows had
@@ -1437,7 +1440,7 @@ magpie.plugin("sessions", (ctx) => {
         del.setAttribute("aria-disabled", "true");
         del.onclick = (e) => { e.stopPropagation(); status(why, "err"); };
       } else del.onclick = (e) => { e.stopPropagation(); askDelete([s.id]); };
-      r.append(del);
+      actions.append(del);
     }
     // only the session opened and the one closed are drawn again
     r.onclick = () => {
@@ -1571,13 +1574,17 @@ magpie.plugin("sessions", (ctx) => {
     sessUsageDetail(d, s, line);
     if (s.path) line(t("File"), s.path + (s.files > 1 ? " " + t("+{n} more", { n: s.files - 1 }) : ""));
     if (s.transcript) {
-      const b = el("button", "text sess-talk-btn", t("Show conversation"));
-      b.type = "button";
-      b.setAttribute("aria-haspopup", "dialog");
-      b.onclick = (e) => { e.stopPropagation(); talkSheet(s); };
-      line(t("Conversation"), b, exportBtn(s));
+      line(t("Conversation"), talkButton(s, "sess-talk-btn"), exportBtn(s));
     }
     return d;
+  }
+
+  function talkButton(s, cls) {
+    const b = el("button", "text " + cls, t("Show conversation"));
+    b.type = "button";
+    b.setAttribute("aria-haspopup", "dialog");
+    b.onclick = (e) => { e.stopPropagation(); talkSheet(s); };
+    return b;
   }
 
   // exportBtn saves a session's conversation as Markdown (#1276), read

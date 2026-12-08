@@ -20,6 +20,7 @@ for (let i = 1; i <= TURNS; i++) {
 }
 
 const nav = { en: "Sessions", zh: "会话", "zh-TW": "會話", ja: "セッション", de: "Sitzungen" };
+const view = { en: "Show conversation", zh: "查看会话", "zh-TW": "檢視會話", ja: "会話を表示", de: "Unterhaltung anzeigen" };
 const labels = {
   en: ["Top", "Previous turn", "Next turn", "Bottom"],
   zh: ["回到顶部", "上一轮", "下一轮", "到底部"],
@@ -28,10 +29,12 @@ const labels = {
   de: ["Nach oben", "Vorherige Runde", "Nächste Runde", "Nach unten"],
 };
 
-function serve(lang) {
+function serve(lang, requests) {
   const sessions = [{ agent: "pi", id: "p-1", cwd: "/work/pi", title: "Rename foo", start: at(10), last: at(5), models: [], resume: "pi --session p-1", path: "~/p-1.jsonl", size: 4096, messages: 6, files: 1, deletable: true, transcript: true }];
+  sessions.push({ ...sessions[0], id: "p-2", title: "Usage only", resume: "", path: "", gateway: true, transcript: false });
   return async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.startsWith("/api/sessions/")) requests.push(url.pathname + url.search);
     const json = (data) => route.fulfill({ json: data });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:false};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
@@ -39,7 +42,7 @@ function serve(lang) {
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/groups") return json({ groups: [] });
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], gateway: { running: true, window: true } });
-    if (url.pathname === "/api/sessions/manage") return json({ agents: [{ agent: "pi", count: 1, deletable: true, name: "Pi", icon: "pi" }], agent: "pi", sessions, terminal: true, trash: [], trashDir: "~/trash" });
+    if (url.pathname === "/api/sessions/manage") return json({ agents: [{ agent: "pi", count: sessions.length, deletable: true, name: "Pi", icon: "pi" }], agent: "pi", sessions, terminal: true, trash: [], trashDir: "~/trash" });
     if (url.pathname === "/api/sessions/transcript") return json({ parts: PARTS });
     if (url.pathname.startsWith("/api/")) return json({});
     const file = path.join(assets, url.pathname === "/" ? "index.html" : url.pathname);
@@ -58,15 +61,29 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
-      await page.route("**/*", serve(lang));
+      const requests = [];
+      await page.route("**/*", serve(lang, requests));
       await page.goto("http://magpie.test/?view=providers");
       await page.locator("#nav").getByRole("button", { name: nav[lang], exact: true }).click();
       const row = page.locator('.row.sm-sess[data-id="p-1"]');
-      await row.locator(".who").click();
-      await page.locator(".sess-talk-btn").click();
+      const shortcut = row.getByRole("button", { name: view[lang], exact: true });
+      await row.waitFor();
+      assert.equal(await shortcut.isVisible(), true, "the row offers a direct conversation shortcut");
+      assert(await shortcut.evaluate((button) => {
+        const style = getComputedStyle(button);
+        return style.borderTopStyle === "solid" && parseFloat(style.borderTopWidth) > 0;
+      }), "the shortcut has a visible outline before hover");
+      const usageOnly = page.locator('.row.sm-sess[data-id="p-2"]');
+      await usageOnly.waitFor();
+      assert.equal(await usageOnly.getByRole("button", { name: view[lang], exact: true }).count(), 0);
+      assert.equal(requests.some((request) => request.startsWith("/api/sessions/transcript")), false);
+      await shortcut.press("Enter");
       const sheet = page.locator(".sess-sheet");
       await sheet.waitFor();
       await sheet.locator(".cx-part").first().waitFor();
+      assert.equal(await page.locator(".sess-detail").count(), 0, "opening the sheet leaves row details closed");
+      assert.equal(requests.includes("/api/sessions/transcript?agent=pi&id=p-1"), true);
+      assert.equal(requests.some((request) => request.startsWith("/api/sessions/terminal")), false);
       assert.equal(await page.locator(".sess-detail .sess-talk").count(), 0, "not inline");
       const body = sheet.locator(":scope > .ebody");
       const btn = (n) => sheet.locator(`.sess-nav[data-nav="${n}"]`);
@@ -112,6 +129,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // Escape ends it, and it opens again from what was read
       await page.keyboard.press("Escape");
       await sheet.waitFor({ state: "detached" });
+      await shortcut.click();
+      await sheet.locator(".cx-part").first().waitFor();
+      await sheet.locator(".bar .primary").click();
+      await sheet.waitFor({ state: "detached" });
+      await row.locator(".who").click();
       await page.locator(".sess-talk-btn").click();
       await sheet.locator(".cx-part").first().waitFor();
       await sheet.locator(".bar .primary").click();

@@ -75,7 +75,10 @@ button.row.sm-else-row { width: 100%; gap: 10px; text-align: left; cursor: point
 .sm-group .row.sm-sess { padding-left: 29px; }
 body.window .sm-group .row.sm-sess { padding-left: 32px; }
 .sm-others { margin-top: 4px; }
-.row.sm-sess { min-height: 44px; }
+.row.sm-sess { min-height: 44px; flex-wrap: wrap; row-gap: 4px; }
+/* Keep room for the title and wrap the controls together at their actual width. */
+.row.sm-sess > .who { flex-basis: 140px; }
+.sm-session-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: inherit; max-width: 100%; margin-left: auto; flex: none; }
 .sm-item .sess-detail { padding-left: 34px; }
 .row.sess .sm-del:hover { color: var(--red); background: var(--red-soft); }
 /* carrying a session on in another agent, and its conversation (#845) */
@@ -90,6 +93,8 @@ body.window .sm-group .row.sm-sess { padding-left: 32px; }
 .row.sess .sm-del.off { opacity: .4; cursor: default; }
 .row.sess .sm-del.off:hover { color: var(--muted); background: none; }
 .pop.proto-menu.sess-carry-menu { width: min(300px, calc(100vw - 16px)); background: var(--card); }
+.row.sm-sess .sm-talk { flex: none; height: 24px; padding: 0 8px; border: 1px solid var(--muted); border-radius: 7px; background: var(--card); color: var(--fg); font-size: 11.5px; font-weight: calc(500 + var(--ui-shift, 0)); }
+.row.sm-sess .sm-talk:hover, .row.sm-sess .sm-talk:focus-visible { border-color: var(--fg); background: var(--fg); color: var(--card); }
 .sess-talk-btn, .sess-export { height: 22px; padding: 0 8px; font-size: 11.5px; }
 .sess-export { display: inline-flex; align-items: center; gap: 2px; padding-right: 5px; }
 .sess-export svg { flex: none; opacity: .7; }
@@ -113,7 +118,7 @@ body.window .sm-group .row.sm-sess { padding-left: 32px; }
   .row.sm-sess .cost { min-width: 0; }
   /* five gaps of 12px left a 420px window's title 90px once the list
      scrolled and its scrollbar took 10px */
-  .row.sess.sm-sess { gap: 8px; }
+  .row.sess.sm-sess { column-gap: 8px; }
 }
 /* the list's own width, not the window's: beside the sidebar a 780px
    window left a row's title "7" of its name, its tokens, cost, Resume and
@@ -121,12 +126,11 @@ body.window .sm-group .row.sm-sess { padding-left: 32px; }
 @container sm-tree (max-width: 700px) {
   .row.sm-sess .num { display: none; }
   .row.sm-sess .cost { min-width: 0; }
-  .row.sess.sm-sess { gap: 8px; }
+  .row.sess.sm-sess { column-gap: 8px; }
 }
-/* narrower still, the title has the first line to itself and what is done
-   with the session goes under it, on the right */
+/* On the narrowest layouts, reserve the whole first line for the title. */
 @container sm-tree (max-width: 600px) {
-  .row.sess.sm-sess { flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; padding-top: 7px; padding-bottom: 7px; }
+  .row.sess.sm-sess { padding-top: 7px; padding-bottom: 7px; }
   .row.sm-sess > .who { flex-basis: 100%; }
   .row.sm-sess:has(> .sm-check) > .who { flex-basis: calc(100% - 22px); }
   /* the title has its own line: the cost keeps its width again, so each

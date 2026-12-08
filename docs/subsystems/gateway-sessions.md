@@ -1009,6 +1009,13 @@ Verification: `TestGatewaySessionExportsMarkdown`, `TestSessionExportOnlySaid`,
 `TestMarkdownKeepSaid`, `TestGatewayMarkdownKeepSaid`; browser
 `sessions-export.test.cjs`.
 
+The Sessions list shows a bordered **Show conversation** button on rows
+with a readable transcript. It asks for the transcript when clicked and
+opens the same sheet as **Show conversation** in the row's details. The
+title still opens those details. The controls wrap when their labels leave
+too little room for the title. Verification: browser
+`sessions-talk-sheet.test.cjs` and `sessions-row-narrow.test.cjs`.
+
 The conversation sheet (`drawTalk` in the sessions plugin's `client.js`)
 draws each turn as the user's words (`sess-ask`), one fold of its steps
 (`details.sess-steps`, "N steps": thinking, tool calls and results, context
